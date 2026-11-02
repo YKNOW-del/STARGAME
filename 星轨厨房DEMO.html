@@ -216,6 +216,9 @@ function advanceTut() {
   if (t.idx >= t.steps.length) { finishTutorial(); return; }
   applyTutStep();
 }
+/* 单步停留超此毫秒数后允许点击任意处跳过（防动作型步骤错过时机后卡死） */
+const TUT_SKIP_MS = 15000;
+const tutStuck = st => st && performance.now() - (st._at || 0) > TUT_SKIP_MS;
 function applyTutStep() {
   const st = S.tut.steps[S.tut.idx]; if (!st) return;
   st._at = performance.now();
@@ -244,7 +247,8 @@ document.addEventListener('pointerdown', e => {
   if (!S || !S.tut || MODE !== 'play') return;
   if (e.target.closest && e.target.closest('#tutSkip')) return;
   const st = S.tut.steps[S.tut.idx];
-  if (st && st.wait === 'any' && performance.now() - (st._at || 0) > 200) advanceTut();
+  const waited = st ? performance.now() - (st._at || 0) : 0;
+  if (st && waited > 200 && (st.wait === 'any' || waited > TUT_SKIP_MS)) advanceTut();
 }, true);
 document.getElementById('tutSkip').addEventListener('click', e => {
   e.stopPropagation(); sfx.click(); finishTutorial(); toast('教程已跳过，可从主菜单重新查看');
@@ -807,15 +811,17 @@ function update(dt) {
   }
   // 陨石调度
   if (S.time >= S.nextMeteorAt) {
-    S.nextMeteorAt = S.time + S.lvl.meteor;
     const occ = [];
     for (let k = 0; k < 4; k++) for (let i = 0; i < ORBITS[k]; i++) if (S.board[k][i]) occ.push([k, i]);
     if (occ.length) {
+      S.nextMeteorAt = S.time + S.lvl.meteor;
       const [k, i] = occ[Math.floor((S.rng ? S.rng() : Math.random()) * occ.length)];
       S.warns.push({ k, i, start: S.time, impact: S.time + 3 });
       sfx.warn();
       tutEvent('warn-shown');
-    }
+    } else if (S.tut) {
+      S.nextMeteorAt = S.time + 1.5;   // 教程等待预警时空盘：短间隔重试，避免步骤卡死
+    } else S.nextMeteorAt = S.time + S.lvl.meteor;
   }
   // 动态订单保鲜（FR-306）
   if (S.mode === 'dynamic') {
@@ -1941,7 +1947,9 @@ function drawTutorial() {
   ctx.letterSpacing = '0.4px';
   const font = '17px "Microsoft YaHei", "PingFang SC", sans-serif';
   let lines = wrapText(st.text, 350, font);
+  const skippable = tutStuck(st);                            // 停留超时 → 出现跳过提示（安全网）
   if (st.wait === 'any') lines = lines.concat(['▾ 点击任意处继续 ▾']);
+  else if (skippable) lines = lines.concat(['▾ 卡住了？点击任意处跳过此步 ▾']);
   ctx.font = font;
   let tw = 0; lines.forEach(l => tw = Math.max(tw, ctx.measureText(l).width));
   const bw = tw + 36, bh = lines.length * 27 + 56;
@@ -1961,7 +1969,7 @@ function drawTutorial() {
   ctx.beginPath(); ctx.moveTo(bx + 18, by + 32); ctx.lineTo(bx + bw - 18, by + 32); ctx.stroke();
   ctx.letterSpacing = '0.4px';
   lines.forEach((l, i2) => {
-    const isHint = i2 === lines.length - 1 && st.wait === 'any';
+    const isHint = i2 === lines.length - 1 && (st.wait === 'any' || skippable);
     if (isHint) {
       const pa = Math.max(.35, .55 + .3 * Math.sin(vt * 3));
       ctx.fillStyle = 'rgba(200,232,255,' + pa.toFixed(3) + ')';
